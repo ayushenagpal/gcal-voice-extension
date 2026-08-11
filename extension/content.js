@@ -132,6 +132,7 @@
       hint.textContent = 'Type the details, then add it to your calendar.'
       return
     }
+    let heardFinalResult = false
     recognition?.abort()
     recognition = new SpeechRecognition()
     recognition.lang = 'en-US'
@@ -147,19 +148,42 @@
       const words = Array.from(result.results).map((entry) => entry[0].transcript).join('').trim()
       transcript.textContent = words ? `“${words}”` : ''
       if (result.results[result.results.length - 1].isFinal) {
+        heardFinalResult = true
         fillEvent(parseEvent(words))
         status.textContent = 'Check it, then add it.'
         hint.textContent = 'You can edit any field before it lands on your calendar.'
         setListening(false)
       }
     }
-    recognition.onerror = () => {
+    recognition.onerror = (event) => {
       setListening(false)
-      status.textContent = 'I missed that. Try again, or type the details below.'
-      hint.textContent = 'The fields stay editable either way.'
+      const messages = {
+        'not-allowed': 'Microphone access is blocked by Chrome.',
+        'service-not-allowed': 'Chrome’s speech service is blocked.',
+        network: 'Chrome could not reach its speech service.',
+        'no-speech': 'I didn’t hear anything that time.',
+      }
+      status.textContent = messages[event.error] || 'Voice recognition stopped unexpectedly.'
+      hint.textContent = 'Allow mic access, then try again—or edit the fields below.'
     }
-    recognition.onend = () => setListening(false)
-    recognition.start()
+    recognition.onend = () => {
+      setListening(false)
+      if (!heardFinalResult && !transcript.textContent) {
+        status.textContent = 'I didn’t catch that.'
+        hint.textContent = 'Try: “Dance, 4 to 5 p.m. at Rae Dance Studio.”'
+      }
+    }
+    setListening(true)
+    status.textContent = 'Getting the microphone ready…'
+    hint.textContent = 'Allow Chrome to use your microphone if prompted.'
+    transcript.textContent = ''
+    try {
+      recognition.start()
+    } catch {
+      setListening(false)
+      status.textContent = 'The microphone is already in use.'
+      hint.textContent = 'Wait a moment, then try again.'
+    }
   }
 
   function googleDate(date, time) {

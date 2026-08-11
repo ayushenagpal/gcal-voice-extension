@@ -89,35 +89,62 @@ export default function App() {
   const [state, setState] = useState('idle')
   const [transcript, setTranscript] = useState('')
   const [event, setEvent] = useState(null)
+  const [voiceError, setVoiceError] = useState('')
   const recognitionRef = useRef(null)
 
   useEffect(() => () => recognitionRef.current?.abort(), [])
 
   function listen() {
     if (!SpeechRecognition) {
-      const example = 'Create a dance event at Ray Dance Studio at 4:00 to 5:00 p.m. today'
-      setTranscript(example)
-      setEvent(parseEvent(example))
-      setState('ready')
+      setVoiceError('Voice recognition is not available here. Open Tempo in Chrome to use the mic.')
+      setState('error')
       return
     }
+    let heardFinalResult = false
     const recognition = new SpeechRecognition()
     recognition.lang = 'en-US'
     recognition.interimResults = true
     recognition.continuous = false
-    recognition.onstart = () => { setTranscript(''); setEvent(null); setState('listening') }
+    setVoiceError('')
+    setTranscript('')
+    setEvent(null)
+    setState('listening')
+    recognition.onstart = () => { setState('listening') }
     recognition.onresult = (result) => {
       const words = Array.from(result.results).map((item) => item[0].transcript).join('')
       setTranscript(words)
       if (result.results[result.results.length - 1].isFinal) {
+        heardFinalResult = true
         setEvent(parseEvent(words))
         setState('ready')
       }
     }
-    recognition.onerror = () => setState('idle')
-    recognition.onend = () => setState((current) => current === 'listening' ? 'idle' : current)
+    recognition.onerror = (error) => {
+      const messages = {
+        'not-allowed': 'Microphone access is blocked. Allow it in Chrome, then try again.',
+        'service-not-allowed': 'Chrome’s speech service is blocked. Check your browser privacy settings.',
+        network: 'The speech service could not connect. Check your internet and try again.',
+        'no-speech': 'I didn’t hear anything. Keep the mic close and try once more.',
+      }
+      setVoiceError(messages[error.error] || 'Voice recognition stopped unexpectedly. Please try again.')
+      setState('error')
+    }
+    recognition.onend = () => {
+      if (!heardFinalResult) {
+        setState((current) => {
+          if (current !== 'listening') return current
+          setVoiceError('I didn’t catch that. Try speaking the event, time, then location.')
+          return 'error'
+        })
+      }
+    }
     recognitionRef.current = recognition
-    recognition.start()
+    try {
+      recognition.start()
+    } catch {
+      setVoiceError('The microphone is already in use. Wait a moment, then try again.')
+      setState('error')
+    }
   }
 
   function addToCalendar() {
@@ -148,9 +175,9 @@ export default function App() {
 
       <section className="hero" aria-live="polite">
         <p className="eyebrow">calendar, without the taps</p>
-        <h1>{isListening ? 'I’m listening.' : isReady ? 'Got it.' : 'What’s on?'}</h1>
+        <h1>{isListening ? 'I’m listening.' : isReady ? 'Got it.' : state === 'error' ? 'Try again.' : 'What’s on?'}</h1>
         <p className="instruction">
-          {isListening ? 'Say the event, place, and time.' : isReady ? 'Here’s what I heard. Make it yours, then add it.' : 'Tap to speak an event into existence.'}
+          {isListening ? 'Say the event, place, and time.' : isReady ? 'Here’s what I heard. Make it yours, then add it.' : state === 'error' ? voiceError : 'Tap to speak an event into existence.'}
         </p>
 
         <button className="mic-button" type="button" onClick={listen} aria-label={isListening ? 'Listening for event details' : 'Start speaking'}>
