@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Tempo for Google Calendar",
+  "version": "0.1.0",
+  "description": "Create Google Calendar events by voice.",
+  "content_scripts": [
+    {
+      "matches": ["https://calendar.google.com/*"],
+      "css": ["tempo.css"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
