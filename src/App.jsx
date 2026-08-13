@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+const VOICE_SERVER = 'http://127.0.0.1:8787'
 
 const fallbackEvent = {
   title: 'Dance',
@@ -90,60 +90,82 @@ export default function App() {
   const [transcript, setTranscript] = useState('')
   const [event, setEvent] = useState(null)
   const [voiceError, setVoiceError] = useState('')
-  const recognitionRef = useRef(null)
+  const recorderRef = useRef(null)
+  const streamRef = useRef(null)
+  const chunksRef = useRef([])
 
-  useEffect(() => () => recognitionRef.current?.abort(), [])
+  useEffect(() => () => streamRef.current?.getTracks().forEach((track) => track.stop()), [])
 
-  function listen() {
-    if (!SpeechRecognition) {
-      setVoiceError('Voice recognition is not available here. Open Tempo in Chrome to use the mic.')
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result).split(',')[1])
+      reader.onerror = reject
+      reader.readAsDataURL(blob)
+    })
+  }
+
+  function toInputDate(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  }
+
+  function stopStream() {
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+  }
+
+  function eventFromGemini(result) {
+    const date = result.date ? new Date(`${result.date}T00:00:00`) : new Date()
+    const startDate = dateAt(date, result.startTime || '09:00')
+    const endDate = dateAt(date, result.endTime || '10:00')
+    return { title: result.title || 'New event', location: result.location || '', dateLabel: result.date === toInputDate(new Date()) ? 'Today' : result.date || 'Choose a date', date, startDate, endDate, start: formatTime(startDate), end: formatTime(endDate) }
+  }
+
+  async function listen() {
+    if (recorderRef.current?.state === 'recording') {
+      recorderRef.current.stop()
+      setState('processing')
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      setVoiceError('This browser cannot record audio. Use current Chrome, then try again.')
       setState('error')
       return
     }
-    let heardFinalResult = false
-    const recognition = new SpeechRecognition()
-    recognition.lang = 'en-US'
-    recognition.interimResults = true
-    recognition.continuous = false
     setVoiceError('')
     setTranscript('')
     setEvent(null)
-    setState('listening')
-    recognition.onstart = () => { setState('listening') }
-    recognition.onresult = (result) => {
-      const words = Array.from(result.results).map((item) => item[0].transcript).join('')
-      setTranscript(words)
-      if (result.results[result.results.length - 1].isFinal) {
-        heardFinalResult = true
-        setEvent(parseEvent(words))
-        setState('ready')
-      }
-    }
-    recognition.onerror = (error) => {
-      const messages = {
-        'not-allowed': 'Microphone access is blocked. Allow it in Chrome, then try again.',
-        'service-not-allowed': 'Chrome’s speech service is blocked. Check your browser privacy settings.',
-        network: 'The speech service could not connect. Check your internet and try again.',
-        'no-speech': 'I didn’t hear anything. Keep the mic close and try once more.',
-      }
-      setVoiceError(messages[error.error] || 'Voice recognition stopped unexpectedly. Please try again.')
-      setState('error')
-    }
-    recognition.onend = () => {
-      if (!heardFinalResult) {
-        setState((current) => {
-          if (current !== 'listening') return current
-          setVoiceError('I didn’t catch that. Try speaking the event, time, then location.')
-          return 'error'
-        })
-      }
-    }
-    recognitionRef.current = recognition
     try {
-      recognition.start()
-    } catch {
-      setVoiceError('The microphone is already in use. Wait a moment, then try again.')
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      streamRef.current = stream
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : ''
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      recorderRef.current = recorder
+      chunksRef.current = []
+      recorder.ondataavailable = (recorded) => { if (recorded.data.size) chunksRef.current.push(recorded.data) }
+      recorder.onerror = () => { stopStream(); setVoiceError('The recorder stopped unexpectedly. Try again.'); setState('error') }
+      recorder.onstop = async () => {
+        stopStream()
+        try {
+          const audio = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' })
+          if (audio.size < 1200) throw new Error('That recording was too short. Try holding the mic a little longer.')
+          const response = await fetch(`${VOICE_SERVER}/v1/voice-event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ audioBase64: await blobToBase64(audio), mimeType: audio.type, today: toInputDate(new Date()), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) })
+          const payload = await response.json()
+          if (!response.ok) throw new Error(payload.error || 'Voice processing failed.')
+          setTranscript(payload.event.transcript || '')
+          setEvent(eventFromGemini(payload.event))
+          setState('ready')
+        } catch (error) {
+          setVoiceError(error.message || 'Voice processing failed.')
+          setState('error')
+        }
+      }
+      recorder.start()
+      setState('listening')
+    } catch (error) {
+      setVoiceError(error.name === 'NotAllowedError' ? 'Microphone access is blocked. Allow it in Chrome, then try again.' : 'I could not start the microphone.')
       setState('error')
+      stopStream()
     }
   }
 
@@ -175,16 +197,16 @@ export default function App() {
 
       <section className="hero" aria-live="polite">
         <p className="eyebrow">calendar, without the taps</p>
-        <h1>{isListening ? 'I’m listening.' : isReady ? 'Got it.' : state === 'error' ? 'Try again.' : 'What’s on?'}</h1>
+        <h1>{isListening ? 'Recording.' : state === 'processing' ? 'One moment.' : isReady ? 'Got it.' : state === 'error' ? 'Try again.' : 'What’s on?'}</h1>
         <p className="instruction">
-          {isListening ? 'Say the event, place, and time.' : isReady ? 'Here’s what I heard. Make it yours, then add it.' : state === 'error' ? voiceError : 'Tap to speak an event into existence.'}
+          {isListening ? 'Say the event, place, and time. Tap again when you’re done.' : state === 'processing' ? 'Transcribing your event with Gemini.' : isReady ? 'Here’s what I heard. Make it yours, then add it.' : state === 'error' ? voiceError : 'Tap to record an event into existence.'}
         </p>
 
         <button className="mic-button" type="button" onClick={listen} aria-label={isListening ? 'Listening for event details' : 'Start speaking'}>
           <span className="pulse pulse-a" /><span className="pulse pulse-b" />
           <span className="mic-core"><MicIcon /></span>
         </button>
-        <p className="mic-caption">{isListening ? 'listening…' : 'tap to speak'}</p>
+        <p className="mic-caption">{isListening ? 'tap to stop' : state === 'processing' ? 'processing…' : 'tap to record'}</p>
       </section>
 
       <section className={`event-card ${isReady ? 'visible' : ''}`} aria-label="Event preview">
