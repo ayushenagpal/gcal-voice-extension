@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "voice-server": "node server.mjs",
+    "test": "node test-normalizer.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },

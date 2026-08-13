@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { normalizeEvent } from './event-normalizer.mjs'
 
 function loadEnv() {
   try {
@@ -62,7 +63,7 @@ function readJson(request) {
 }
 
 function eventPrompt(today, timezone) {
-  return `You are Tempo, an event-capture assistant. Listen carefully to the provided audio and extract exactly one calendar event. Return only the requested JSON.\n\nToday is ${today} in ${timezone}. Resolve “today” and “tomorrow” from that. The user may say a phrase such as “dance event 4 to 5pm at Rae Dance Studio.” Preserve proper names exactly as spoken—do not change Rae to Ray or invent details. Remove generic words like “event” from the title, but keep meaningful words. If the user says only one am/pm marker in a range, apply it to both times. If a field was not said, return an empty string for it. confidenceNote must be empty when all stated details are clear; otherwise give a short note describing only what needs confirmation.`
+  return `You are Tempo, an event-capture assistant. Listen carefully to the provided audio and extract exactly one calendar event. Return only the requested JSON.\n\nToday is ${today} in ${timezone}. First, make transcript a faithful transcription of the speech. Then extract the event. Preserve proper names exactly as spoken—do not change Rae to Ray or invent details. Remove generic words like “event” from the title, but keep meaningful words. Times MUST be strict 24-hour HH:MM strings: “4 to 5 PM” means startTime “16:00” and endTime “17:00”; apply a single stated AM/PM marker to both sides of a range. date MUST be YYYY-MM-DD; resolve “Saturday” to the upcoming Saturday. If an event field was not said, return an empty string. confidenceNote must be empty when all stated details are clear; otherwise give a short note describing only what needs confirmation.`
 }
 
 createServer(async (request, response) => {
@@ -93,7 +94,7 @@ createServer(async (request, response) => {
     if (!apiResponse.ok) throw new Error(payload?.error?.message || 'Gemini could not process the recording.')
     const text = payload?.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim()
     if (!text) throw new Error('Gemini returned an empty result. Please try a shorter recording.')
-    const event = JSON.parse(text)
+    const event = normalizeEvent(JSON.parse(text), today)
     reply(response, 200, { event })
   } catch (error) {
     reply(response, 400, { error: error.message || 'Voice processing failed.' })
