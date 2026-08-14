@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Tempo settings</title><link rel="stylesheet" href="options.css"></head>
+  <body>
+    <main>
+      <header><a class="brand" href="#top"><b>t</b><span>tempo</span></a><span class="eyebrow">Google Calendar, by voice</span></header>
+      <section class="intro"><p class="kicker">one-time setup</p><h1>Make calendar<br><em>feel effortless.</em></h1><p>Tempo uses your own Gemini key to transcribe voice notes and turn them into ready-to-review Calendar events.</p></section>
+      <section class="card"><div class="step"><span>01</span><div><h2>Get a Gemini API key</h2><p>Create a key in Google AI Studio. Restrict it to the Generative Language API before pasting it here.</p><a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Open Google AI Studio ↗</a></div></div><form id="settings-form"><label for="api-key">Gemini API key</label><div class="key-row"><input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key"><button id="reveal" type="button" aria-label="Show API key">Show</button></div><label for="model">Model</label><input id="model" type="text" value="gemini-2.5-flash" autocomplete="off"><button class="save" type="submit">Save key securely <span>→</span></button><p id="message" role="status"></p></form></section>
+      <footer>Your key stays in Chrome’s local extension storage and is sent only to Google’s Gemini API. Tempo never operates a server or stores your recordings.</footer>
+    </main>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>
